@@ -917,7 +917,13 @@ const CELLS       = 9;
 const LONG_MS     = 620;
 const STORE_KEY   = 'fg_v4';
 const COORDS      = ['A1','A2','A3','B1','B2','B3','C1','C2','C3'];
-const todayStr    = new Date().toISOString().split('T')[0];
+
+// Local calendar date (NOT UTC) so "today", archiving & ghosts all agree
+function localISO(dt) {
+  const z = n => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${z(dt.getMonth() + 1)}-${z(dt.getDate())}`;
+}
+const todayStr    = localISO(new Date());
 
 function blankCells() {
   return Array.from({ length: CELLS }, (_, i) => ({
@@ -925,6 +931,22 @@ function blankCells() {
     text: '', done: false, doneAt: null,
     category: null, updatedAt: null,
   }));
+}
+
+// Convert stored cells → history "slots" shape (matches realDay/demoDay)
+function slotsFromCells(cells) {
+  return (cells || []).map((c, i) => ({
+    cat: c.category || null,
+    done: !!c.done,
+    hasTask: !!(c.text && c.text.trim()),
+    text: c.text || '',
+    coord: c.coord || COORDS[i],
+  }));
+}
+
+// A blank history day (unused day on/after the empty-from cutoff)
+function emptySlots() {
+  return COORDS.map(coord => ({ cat: null, done: false, hasTask: false, text: '', coord }));
 }
 
 function load() {
@@ -937,14 +959,26 @@ const raw = load();
 const sameDay  = raw && raw.date === todayStr;
 const isNewDay = raw && raw.date !== todayStr;
 
-// On a new day, roll yesterday's UNCOMPLETED tasks into ghosts (spatial memory)
-let initialGhosts = [];
-if (sameDay) {
-  initialGhosts = raw.ghosts || [];
-} else if (isNewDay) {
-  initialGhosts = (raw.cells || [])
+// Ghosts persist until explicitly resolved (reclaimed or dismissed).
+// Same day → keep as-is. New day → carry existing ghosts forward AND
+// add yesterday's still-incomplete tasks (deduped: one ghost per cell).
+let initialGhosts = raw?.ghosts ? [...raw.ghosts] : [];
+if (isNewDay) {
+  const carried = (raw.cells || [])
     .filter(c => c.text && c.text.trim() && !c.done)
     .map(c => ({ idx: c.id, coord: c.coord, text: c.text, category: c.category || null }));
+  carried.forEach(g => {
+    if (!initialGhosts.some(x => x.idx === g.idx)) initialGhosts.push(g);
+  });
+}
+
+// Persistent archive of real past days → history shows what actually happened
+const initialArchive = raw?.archive || {};
+if (isNewDay && (raw.cells || []).some(c => c.text && c.text.trim())) {
+  initialArchive[raw.date] = {
+    slots: slotsFromCells(raw.cells),
+    reflection: raw.reflection || '',
+  };
 }
 
 const state = {
@@ -954,6 +988,10 @@ const state = {
   streak:     raw?.streak                     || 0,
   reflection: sameDay ? (raw.reflection || '') : '',
   ghosts:     initialGhosts,
+  archive:    initialArchive,
+  // Cutoff: days on/after this date show EMPTY (not demo) when unused.
+  // Locked the first time the app runs this version → "from this day on".
+  emptyFrom:  raw?.emptyFrom || todayStr,
 };
 
 // ════════════════════════════════════════════════════════
@@ -1477,9 +1515,16 @@ function buildMonth(y, m) {
   const upto      = isCurrent ? today : lastDay;
   const days = [];
   for (let d = 1; d <= upto; d++) {
-    const dt = new Date(y, m, d);
-    const isToday = isCurrent && d === today;
-    days.push({ dt, isToday, slots: isToday ? realDay() : demoDay(dt) });
+    const dt        = new Date(y, m, d);
+    const isToday   = isCurrent && d === today;
+    const key       = localISO(dt);
+    const archived  = state.archive[key];   // real saved day, if any
+    let slots, reflection = '';
+    if (isToday)                      { slots = realDay();      reflection = state.reflection; }
+    else if (archived)                { slots = archived.slots; reflection = archived.reflection || ''; }
+    else if (key >= state.emptyFrom)  { slots = emptySlots(); }  // unused day, today-onward → empty
+    else                              { slots = demoDay(dt); }   // older unused day → demo backdrop
+    days.push({ dt, isToday, isReal: isToday || !!archived, slots, reflection });
   }
   return { y, m, isCurrent, upto, lastDay, days };
 }
@@ -1597,9 +1642,10 @@ function openDayDetail(day) {
   dayGridDetail.innerHTML = '';
   day.slots.forEach((s, i) => dayGridDetail.appendChild(buildDetailCell(s, i)));
 
-  // Reflection only for today (real data)
-  if (day.isToday && state.reflection.trim()) {
-    dayReflectText.textContent = state.reflection;
+  // Reflection — live for today, archived for past real days
+  const reflection = day.isToday ? state.reflection : (day.reflection || '');
+  if (reflection.trim()) {
+    dayReflectText.textContent = reflection;
     dayReflectNote.style.display = 'block';
   } else {
     dayReflectNote.style.display = 'none';
@@ -1910,6 +1956,9 @@ renderGrid();
 updateProgress();
 buildCatChips();
 syncFilterUI();
+// Lock in rollover results (ghosts, archive, emptyFrom cutoff) immediately,
+// so they survive even if the user doesn't interact this session.
+persist();
 </script>
 </body>
 </html>
