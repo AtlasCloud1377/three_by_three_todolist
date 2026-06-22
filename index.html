@@ -239,6 +239,50 @@
       transition: transform 0.62s linear;
     }
 
+    /* ── Ghost overlay (carried-over task from yesterday) ───────── */
+    .cell--ghosted {
+      border-style: dashed !important;
+      border-color: var(--border-h) !important;
+    }
+    .cell--ghosted .cell-icon { opacity: 0; }
+    .cell--ghosted:hover .cell-icon { opacity: 0; }
+    .cell-ghost {
+      position: absolute; inset: 0; z-index: 1;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 22px 10px 16px; gap: 4px;
+      pointer-events: none; opacity: 0.46;
+      transition: opacity 0.2s, transform 0.25s cubic-bezier(0.32,0.72,0,1);
+      will-change: transform;
+    }
+    .cell--ghosted:hover .cell-ghost { opacity: 0.72; }
+    .cell-ghost-text {
+      font-size: 11px; font-weight: 500; line-height: 1.35;
+      text-align: center; color: var(--tx-2); font-style: italic;
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+      overflow: hidden; word-break: break-word;
+    }
+    .cell-ghost-badge {
+      position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+      font-size: 11px; font-weight: 700; color: var(--tx-m);
+      display: flex; align-items: center; gap: 3px;
+      letter-spacing: 0.3px; text-transform: uppercase;
+    }
+    .cell-ghost-badge .gb-arrow { font-size: 13px; font-style: normal; }
+    .cell-ghost.dismissing {
+      transform: translateX(115%) rotate(4deg); opacity: 0;
+    }
+
+    /* Reclaim note inside task sheet */
+    .reclaim-note {
+      display: none; align-items: center; gap: 7px;
+      font-size: 12px; font-weight: 600; color: #7c3aed;
+      background: rgba(124,58,237,0.1); border: 1px solid rgba(124,58,237,0.28);
+      border-radius: 12px; padding: 9px 13px; margin-bottom: 12px;
+    }
+    .reclaim-note.show { display: flex; }
+    .reclaim-note .rn-arrow { font-size: 15px; }
+
     /* ── Footer ─────────────────────────────────────────────────── */
     .footer {
       flex-shrink: 0; height: 40px;
@@ -585,6 +629,50 @@
     }
     .fm-chip[data-cat].sel { /* will be coloured via JS inline style */ }
     .fm-sep { width: 100%; height: 1px; background: var(--border); margin: 14px 0 0; }
+
+    /* ── Day-detail overlay (tap a history day) ─────────────────── */
+    .day-ov { z-index: 160; }
+    .day-stat-pill {
+      display: inline-flex; align-items: center; gap: 10px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 22px; padding: 6px 15px;
+    }
+    .dsp-item { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+    .dsp-val { font-size: 15px; font-weight: 700; color: var(--tx); }
+    .dsp-val.a { color: #7c3aed; }
+    .dsp-lbl { font-size: 7.5px; font-weight: 700; letter-spacing: 0.6px;
+               text-transform: uppercase; color: var(--tx-m); margin-top: 3px; }
+    .dsp-sep { width: 1px; height: 22px; background: var(--border); }
+
+    .day-detail-body {
+      flex: 1; min-height: 0; display: flex; flex-direction: column;
+      padding: 8px 20px 20px; overflow-y: auto;
+    }
+    .day-detail-grid-wrap {
+      flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    }
+    .day-detail-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      gap: 8px; width: 100%;
+      max-height: min(calc(100vw - 40px), 100%); aspect-ratio: 1;
+    }
+    .day-reflect-note {
+      flex-shrink: 0; margin-top: 16px; padding: 14px 16px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-left: 3px solid #7c3aed; border-radius: 12px;
+    }
+    .drn-label {
+      font-size: 9px; font-weight: 800; letter-spacing: 1px;
+      text-transform: uppercase; color: var(--tx-m); margin-bottom: 6px;
+    }
+    .drn-text { font-size: 13px; line-height: 1.5; color: var(--tx-2); }
+
+    /* Read-only cell variant (day detail) */
+    .cell--ro { cursor: default; }
+    .cell--ro:hover:not([data-cat]) { background: var(--surface); border-color: var(--border); }
+    .cell--ro:active { transform: none !important; }
+    .cell--ro .cell-check { pointer-events: none; }
+    .cell--ro .cell-icon { opacity: 0.22; }
   </style>
 </head>
 <body>
@@ -641,6 +729,12 @@
     <div class="sheet-head">
       <div class="sheet-title">Set Focus</div>
       <div class="sheet-badge" id="tBadge">A1</div>
+    </div>
+
+    <!-- Reclaim note (ghost carry-over) -->
+    <div class="reclaim-note" id="reclaimNote">
+      <span class="rn-arrow">↩</span>
+      <span>Carried over from yesterday — tap Set Focus to reclaim, or edit it.</span>
     </div>
 
     <!-- Category picker -->
@@ -756,6 +850,35 @@
   </div>
 </div>
 
+<!-- ── Day Detail View ─────────────────────────────────────────────── -->
+<div class="hist-ov day-ov" id="dayOv">
+  <div class="hist-head">
+    <div class="hist-toprow">
+      <div>
+        <div class="hist-title" id="dayTitle">DAY</div>
+        <div class="hist-sub" id="daySub"></div>
+      </div>
+      <div class="hist-tr-right">
+        <div class="day-stat-pill">
+          <div class="dsp-item"><div class="dsp-val a" id="dayDone">0/9</div><div class="dsp-lbl">Done</div></div>
+          <div class="dsp-sep"></div>
+          <div class="dsp-item"><div class="dsp-val" id="dayRate">0%</div><div class="dsp-lbl">Rate</div></div>
+        </div>
+        <button class="hist-close" id="dayClose" aria-label="Close day view">×</button>
+      </div>
+    </div>
+  </div>
+  <div class="day-detail-body">
+    <div class="day-detail-grid-wrap">
+      <div class="day-detail-grid" id="dayGridDetail"></div>
+    </div>
+    <div class="day-reflect-note" id="dayReflectNote" style="display:none">
+      <div class="drn-label">Reflection</div>
+      <div class="drn-text" id="dayReflectText"></div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -811,12 +934,26 @@ function load() {
 function persist() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 
 const raw = load();
+const sameDay  = raw && raw.date === todayStr;
+const isNewDay = raw && raw.date !== todayStr;
+
+// On a new day, roll yesterday's UNCOMPLETED tasks into ghosts (spatial memory)
+let initialGhosts = [];
+if (sameDay) {
+  initialGhosts = raw.ghosts || [];
+} else if (isNewDay) {
+  initialGhosts = (raw.cells || [])
+    .filter(c => c.text && c.text.trim() && !c.done)
+    .map(c => ({ idx: c.id, coord: c.coord, text: c.text, category: c.category || null }));
+}
+
 const state = {
-  date:       raw?.date === todayStr ? raw.date       : todayStr,
-  cells:      raw?.date === todayStr ? raw.cells       : blankCells(),
-  theme:      raw?.theme             || 'dark',
-  streak:     raw?.streak            || 0,
-  reflection: raw?.date === todayStr ? (raw.reflection || '') : '',
+  date:       sameDay ? raw.date              : todayStr,
+  cells:      sameDay ? raw.cells             : blankCells(),
+  theme:      raw?.theme                      || 'dark',
+  streak:     raw?.streak                     || 0,
+  reflection: sameDay ? (raw.reflection || '') : '',
+  ghosts:     initialGhosts,
 };
 
 // ════════════════════════════════════════════════════════
@@ -866,6 +1003,16 @@ const filterBtn   = document.getElementById('filterBtn');
 const filterMenu  = document.getElementById('filterMenu');
 const fmStatus    = document.getElementById('fmStatus');
 const fmCat       = document.getElementById('fmCat');
+const reclaimNote = document.getElementById('reclaimNote');
+const dayOv       = document.getElementById('dayOv');
+const dayTitle    = document.getElementById('dayTitle');
+const daySub      = document.getElementById('daySub');
+const dayDone     = document.getElementById('dayDone');
+const dayRate     = document.getElementById('dayRate');
+const dayClose    = document.getElementById('dayClose');
+const dayGridDetail   = document.getElementById('dayGridDetail');
+const dayReflectNote  = document.getElementById('dayReflectNote');
+const dayReflectText  = document.getElementById('dayReflectText');
 
 let activeIdx  = null;   // cell index being edited
 let activeCat  = null;   // category id selected in sheet
@@ -918,12 +1065,14 @@ function showToast(msg) {
 function buildCell(cell) {
   const hasTask = cell.text.trim().length > 0;
   const cat     = cell.category ? catMap[cell.category] : null;
+  const ghost   = !hasTask ? state.ghosts.find(g => g.idx === cell.id) : null;
 
   const el = document.createElement('div');
   el.className = [
     'cell',
     hasTask   ? 'cell--has-task' : '',
     cell.done ? 'cell--done'     : '',
+    ghost     ? 'cell--ghosted'  : '',
   ].filter(Boolean).join(' ');
   if (cat) el.dataset.cat = cat.id;
   el.dataset.idx = cell.id;
@@ -970,9 +1119,28 @@ function buildCell(cell) {
     <polyline points="2,6 5,9 10,3"/>
   </svg>`;
 
+  // Ghost overlay — faint carried-over task with ↩ + category tint
+  let ghostEl = null;
+  if (ghost) {
+    const gcat = ghost.category ? catMap[ghost.category] : null;
+    if (gcat) el.style.borderColor = gcat.cbd;
+    ghostEl = el.appendChild(document.createElement('div'));
+    ghostEl.className = 'cell-ghost';
+    const badge = ghostEl.appendChild(document.createElement('div'));
+    badge.className = 'cell-ghost-badge';
+    if (gcat) badge.style.color = gcat.color;
+    badge.innerHTML = `<span class="gb-arrow">↩</span>${gcat ? gcat.emoji : ''}`;
+    const gtext = ghostEl.appendChild(document.createElement('div'));
+    gtext.className = 'cell-ghost-text';
+    gtext.textContent = ghost.text;
+  }
+
   // ── Cell events ──────────────────────────────────────────
+  let swiped = false;
+
   el.addEventListener('click', e => {
     if (e.target.closest('.cell-check')) return;
+    if (swiped) { swiped = false; return; }
     openTaskSheet(cell.id);
   });
 
@@ -982,7 +1150,34 @@ function buildCell(cell) {
   });
 
   el.addEventListener('pointerdown', e => {
-    if (e.target.closest('.cell-check') || !hasTask) return;
+    if (e.target.closest('.cell-check')) return;
+
+    // Ghosted empty cell → swipe-to-dismiss tracking
+    if (ghost) {
+      const startX = e.clientX;
+      let dx = 0;
+      const onMove = ev => {
+        dx = ev.clientX - startX;
+        ghostEl.style.transition = 'none';
+        ghostEl.style.transform  = `translateX(${dx}px)`;
+        ghostEl.style.opacity    = String(Math.max(0.12, 0.46 - Math.abs(dx) / 240));
+      };
+      const onUp = () => {
+        el.removeEventListener('pointermove', onMove);
+        el.removeEventListener('pointerup', onUp);
+        el.removeEventListener('pointercancel', onUp);
+        ghostEl.style.transition = '';
+        if (Math.abs(dx) > 60) { swiped = true; dismissGhost(cell.id, dx < 0); }
+        else { ghostEl.style.transform = ''; ghostEl.style.opacity = ''; }
+      };
+      el.addEventListener('pointermove', onMove);
+      el.addEventListener('pointerup', onUp);
+      el.addEventListener('pointercancel', onUp);
+      return;
+    }
+
+    // Has-task cell → long-press to complete
+    if (!hasTask) return;
     el.classList.add('cell--pressing');
     pressTimer = setTimeout(() => {
       el.classList.remove('cell--pressing');
@@ -999,6 +1194,23 @@ function buildCell(cell) {
   el.addEventListener('pointermove',   cancelPress);
 
   return el;
+}
+
+// Dismiss a ghost (swipe away → explicitly abandoned)
+function dismissGhost(idx, toLeft) {
+  const el      = gridEl.children[idx];
+  const ghostEl = el && el.querySelector('.cell-ghost');
+  state.ghosts  = state.ghosts.filter(g => g.idx !== idx);
+  persist();
+  if (ghostEl) {
+    ghostEl.style.transition = 'transform 0.28s cubic-bezier(0.32,0.72,0,1), opacity 0.28s';
+    ghostEl.style.transform  = `translateX(${toLeft ? '-' : ''}115%) rotate(${toLeft ? -4 : 4}deg)`;
+    ghostEl.style.opacity    = '0';
+    setTimeout(() => refreshCell(idx, false), 260);
+  } else {
+    refreshCell(idx, false);
+  }
+  showToast('Carried-over task dismissed');
 }
 
 function renderGrid() {
@@ -1072,18 +1284,26 @@ function openTaskSheet(idx) {
   const cell         = state.cells[idx];
   isEditing          = cell.text.trim().length > 0;
 
+  // Ghost reclaim: empty cell with a carried-over task → pre-fill it
+  const ghost        = !isEditing ? state.ghosts.find(g => g.idx === idx) : null;
+  const seedText     = isEditing ? cell.text     : (ghost ? ghost.text     : '');
+  const seedCat      = isEditing ? cell.category : (ghost ? ghost.category : null);
+
   tBadge.textContent = cell.coord;
-  tInput.value       = cell.text;
-  activeCat          = cell.category;
+  tInput.value       = seedText;
+  activeCat          = seedCat;
+
+  // Reclaim banner
+  reclaimNote.classList.toggle('show', !!ghost);
 
   // Button label
   tSave.textContent  = isEditing ? 'Update' : 'Set Focus';
-  tSave.disabled     = !isEditing;   // enabled only if text exists or user types
+  tSave.disabled     = !seedText.trim();   // enabled if any text present (incl. ghost)
 
   // Clear button — only when editing existing task
   clearBtn.style.display = isEditing ? 'inline-flex' : 'none';
 
-  updateChar(cell.text.length);
+  updateChar(seedText.length);
   renderChips();
   syncSheetAccent();
 
@@ -1095,6 +1315,7 @@ function closeTaskSheet() {
   taskOv.classList.remove('open');
   tInput.blur();
   activeIdx = null; activeCat = null; isEditing = false;
+  reclaimNote.classList.remove('show');
   tInput.style.borderColor = '';
   tSave.style.background   = '';
   tSave.style.boxShadow    = '';
@@ -1143,14 +1364,17 @@ tSave.addEventListener('click', () => {
   if (!newText)  return;
   const cell     = state.cells[activeIdx];
   const wasNew   = !cell.text.trim();
+  const wasGhost = wasNew && state.ghosts.some(g => g.idx === activeIdx);
   cell.text      = newText;
   cell.category  = activeCat;
   cell.updatedAt = new Date().toISOString();
+  // Resolve any ghost occupying this cell
+  if (wasNew) state.ghosts = state.ghosts.filter(g => g.idx !== activeIdx);
   persist();
   refreshCell(activeIdx, wasNew);
   updateProgress();
   closeTaskSheet();
-  showToast(wasNew ? `Focus set for ${cell.coord}` : `${cell.coord} updated`);
+  showToast(wasGhost ? `↩ Reclaimed in ${cell.coord}` : wasNew ? `Focus set for ${cell.coord}` : `${cell.coord} updated`);
 });
 
 // ════════════════════════════════════════════════════════
@@ -1210,22 +1434,38 @@ function hexA(hex, a) {
 // Fixed position→category template so weekday color patterns emerge
 const TEMPLATE = ['sport','growth','finance','fitness','review','admin','relations','growth','sport'];
 
+// Sample task names per category → gives demo days realistic detail text
+const TASK_POOL = {
+  sport:     ['Morning run', 'Badminton match', 'Evening jog', 'Football practice', 'Swim laps'],
+  fitness:   ['Gym — push day', 'Leg workout', 'Core circuit', 'Upper-body lift', 'Mobility session'],
+  growth:    ['Read 30 pages', 'Course module', 'Practice problems', 'Write blog draft', 'Deep-work block'],
+  finance:   ['Review portfolio', 'Update budget', 'Track expenses', 'Rebalance funds', 'Pay invoices'],
+  admin:     ['Clear inbox', 'Update task board', 'Plan tomorrow', 'File documents', 'Sync calendars'],
+  review:    ['Daily review cards', 'Anki deck', 'Recap notes', 'Spaced repetition', 'Clear backlog'],
+  relations: ['Call family', 'Message a friend', 'Coffee catch-up', 'Check in on team', 'Reply to texts'],
+};
+
 function demoDay(dt) {
   const y = dt.getFullYear(), m = dt.getMonth(), d = dt.getDate(), wd = dt.getDay();
   const rng = mulberry32(y * 10000 + (m + 1) * 100 + d);
-  return TEMPLATE.map(cat => {
-    if (rng() > 0.84) return { cat: null, done: false, hasTask: false };
+  return TEMPLATE.map((cat, i) => {
+    if (rng() > 0.84) return { cat: null, done: false, hasTask: false, text: '', coord: COORDS[i] };
     let p = 0.5;                                              // base completion odds
     if ((cat === 'sport' || cat === 'fitness') && (wd === 2 || wd === 4 || wd === 6)) p = 0.9;
     if (cat === 'growth' && (wd === 1 || wd === 3))  p = 0.78;
     if (cat === 'finance' && wd === 1)               p = 0.82;
     if (cat === 'review')                            p = 0.6;
-    return { cat, done: rng() < p, hasTask: true };
+    const pool = TASK_POOL[cat] || [];
+    const text = pool[Math.floor(rng() * pool.length)] || '';
+    return { cat, done: rng() < p, hasTask: true, text, coord: COORDS[i] };
   });
 }
 
 function realDay() {
-  return state.cells.map(c => ({ cat: c.category, done: c.done, hasTask: !!c.text.trim() }));
+  return state.cells.map(c => ({
+    cat: c.category, done: c.done, hasTask: !!c.text.trim(),
+    text: c.text, coord: c.coord,
+  }));
 }
 
 // Build a month (ascending 1..upto). Today = real; current month stops at today.
@@ -1289,9 +1529,86 @@ function renderGallery(month) {
     num.textContent = day.dt.getDate();
 
     card.append(num, dayGrid(day.slots));
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    card.style.cursor = 'pointer';
+    card.addEventListener('click', () => openDayDetail(day));
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDayDetail(day); }
+    });
     histGallery.appendChild(card);
   });
 }
+
+// ── Day detail (tap a history day → full read-only grid) ──
+function buildDetailCell(slot, i) {
+  const hasTask = slot.hasTask;
+  const cat     = slot.cat ? catMap[slot.cat] : null;
+
+  const el = document.createElement('div');
+  el.className = [
+    'cell', 'cell--ro',
+    hasTask   ? 'cell--has-task' : '',
+    slot.done ? 'cell--done'     : '',
+  ].filter(Boolean).join(' ');
+  if (cat) el.dataset.cat = cat.id;
+
+  const coord = el.appendChild(document.createElement('div'));
+  coord.className = 'cell-coord';
+  coord.textContent = slot.coord || COORDS[i];
+
+  const catBadge = el.appendChild(document.createElement('div'));
+  catBadge.className = 'cell-cat';
+  if (cat) catBadge.textContent = cat.emoji; else catBadge.style.display = 'none';
+
+  const icon = el.appendChild(document.createElement('div'));
+  icon.className = 'cell-icon';
+  icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/>
+    <line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+
+  const textEl = el.appendChild(document.createElement('div'));
+  textEl.className = 'cell-text';
+  textEl.textContent = slot.text || '';
+
+  const check = el.appendChild(document.createElement('div'));
+  check.className = 'cell-check';
+  check.innerHTML = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="2,6 5,9 10,3"/></svg>`;
+
+  return el;
+}
+
+function openDayDetail(day) {
+  const planned = day.slots.filter(s => s.hasTask).length;
+  const done    = day.slots.filter(s => s.done).length;
+  const rate    = planned ? Math.round(done / planned * 100) : 0;
+
+  dayTitle.textContent = day.isToday
+    ? 'TODAY'
+    : day.dt.toLocaleDateString('en-US', { weekday: 'long' }).toUpperCase();
+  daySub.textContent   = day.dt
+    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    .toUpperCase();
+  dayDone.textContent  = `${done}/9`;
+  dayRate.textContent  = `${rate}%`;
+
+  dayGridDetail.innerHTML = '';
+  day.slots.forEach((s, i) => dayGridDetail.appendChild(buildDetailCell(s, i)));
+
+  // Reflection only for today (real data)
+  if (day.isToday && state.reflection.trim()) {
+    dayReflectText.textContent = state.reflection;
+    dayReflectNote.style.display = 'block';
+  } else {
+    dayReflectNote.style.display = 'none';
+  }
+
+  dayOv.classList.add('open');
+}
+function closeDayDetail() { dayOv.classList.remove('open'); }
+dayClose.addEventListener('click', closeDayDetail);
 
 function renderStats(month) {
   const days = month.days;
@@ -1562,7 +1879,7 @@ function openHistory() {
   refreshHistory();
   histOv.classList.add('open');
 }
-function closeHistory() { histOv.classList.remove('open'); toggleFilterMenu(false); }
+function closeHistory() { histOv.classList.remove('open'); closeDayDetail(); toggleFilterMenu(false); }
 
 function shiftMonth(delta) {
   let m = viewM + delta, y = viewY;
